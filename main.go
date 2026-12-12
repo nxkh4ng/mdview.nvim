@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"mdview.nvim/broker"
 	"mdview.nvim/render"
 )
 
@@ -59,9 +60,9 @@ func main() {
 	// Create mux + broker
 	// and setup routes
 	mux := http.NewServeMux()
-	broker := NewBroker()
+	hub := broker.New()
 	renderer := render.New()
-	setupRoutes(mux, broker, renderer, *maxBodySize, *renderTimeout)
+	setupRoutes(mux, hub, renderer, *maxBodySize, *renderTimeout)
 
 	// Route for /ping
 	// and / (static)
