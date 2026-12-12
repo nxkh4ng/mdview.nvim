@@ -287,6 +287,38 @@ func (f *flushRecorder) Flush() {
 	}
 }
 
+// startHandler runs h in a goroutine and returns a channel closed when it returns.
+// Tests must receive from the channel before reading the recorder, so the
+// handler's writes happen-before those reads (-race clean).
+func startHandler(
+	h http.HandlerFunc, w http.ResponseWriter, req *http.Request,
+) <-chan struct{} {
+	done := make(chan struct{})
+	go func() {
+		h(w, req)
+		close(done)
+	}()
+	return done
+}
+
+func waitFlushed(t *testing.T, w *flushRecorder) {
+	t.Helper()
+	select {
+	case <-w.flushed:
+	case <-time.After(time.Second):
+		t.Fatal("timeout waiting for flush")
+	}
+}
+
+func waitDone(t *testing.T, done <-chan struct{}) {
+	t.Helper()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("handler did not exit within 1s")
+	}
+}
+
 func TestHandleSSE_Headers(t *testing.T) {
 	t.Parallel()
 
@@ -297,9 +329,10 @@ func TestHandleSSE_Headers(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/events", nil).WithContext(ctx)
 	w := newFlushRecorder()
 
-	go handler(w, req)
-	time.Sleep(50 * time.Millisecond)
+	done := startHandler(handler, w, req)
+	waitFlushed(t, w)
 	cancel()
+	waitDone(t, done)
 
 	if w.Header().Get("Content-Type") != "text/event-stream" {
 		t.Errorf("expected Content-Type text/event-stream, got %q", w.Header().Get("Content-Type"))
@@ -325,15 +358,12 @@ func TestHandleSSE_SendsLatestOnConnect(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/events", nil).WithContext(ctx)
 	w := newFlushRecorder()
 
-	go handler(w, req)
+	done := startHandler(handler, w, req)
 
 	// Wait for initial flush
-	select {
-	case <-w.flushed:
-	case <-time.After(time.Second):
-		t.Fatal("timeout waiting for initial flush")
-	}
+	waitFlushed(t, w)
 	cancel()
+	waitDone(t, done)
 
 	body := w.Body.String()
 	if !strings.Contains(body, "hello") {
@@ -354,26 +384,12 @@ func TestHandleSSE_ExitsOnCancel(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/events", nil).WithContext(ctx)
 	w := newFlushRecorder()
 
-	done := make(chan struct{})
-	go func() {
-		handler(w, req)
-		close(done)
-	}()
+	done := startHandler(handler, w, req)
 
 	// Wait for initial flush, then cancel
-	select {
-	case <-w.flushed:
-	case <-time.After(time.Second):
-		t.Fatal("timeout waiting for initial flush")
-	}
+	waitFlushed(t, w)
 	cancel()
-
-	select {
-	case <-done:
-		// handler exited — good
-	case <-time.After(time.Second):
-		t.Fatal("handler did not exit within 1s after context cancel")
-	}
+	waitDone(t, done)
 }
 
 func TestHandleSSE_ForwardsEvents(t *testing.T) {
@@ -386,21 +402,18 @@ func TestHandleSSE_ForwardsEvents(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/events", nil).WithContext(ctx)
 	w := newFlushRecorder()
 
-	go handler(w, req)
+	done := startHandler(handler, w, req)
 
 	// Wait for initial flush
-	select {
-	case <-w.flushed:
-	case <-time.After(time.Second):
-		t.Fatal("timeout waiting for initial flush")
-	}
+	waitFlushed(t, w)
 
 	// Broadcast an event after SSE client is connected
 	broker.Broadcast(`{"type":"scroll","cursor_line":99}`)
 
-	// Give handler time to process and flush
-	time.Sleep(200 * time.Millisecond)
+	// Wait for the handler to write and flush the broadcasted event
+	waitFlushed(t, w)
 	cancel()
+	waitDone(t, done)
 
 	body := w.Body.String()
 	if !strings.Contains(body, "99") {
