@@ -15,10 +15,10 @@ jobs:
       - uses: actions/checkout@v6
       - uses: actions/setup-go@v6
         with:
-          go-version-file: server/go.mod
+          go-version-file: go.mod
           cache: true
-          cache-dependency-path: server/go.sum
-      - run: go test -C server ./...
+          cache-dependency-path: go.sum
+      - run: go test ./...
 
   goreleaser:
     needs: test
@@ -30,9 +30,9 @@ jobs:
 
       - uses: actions/setup-go@v6
         with:
-          go-version-file: server/go.mod
+          go-version-file: go.mod
           cache: true
-          cache-dependency-path: server/go.sum
+          cache-dependency-path: go.sum
 
       - uses: goreleaser/goreleaser-action@v7
         with:
