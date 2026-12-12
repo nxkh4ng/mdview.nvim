@@ -1,5 +1,4 @@
 dist/
 *.exe
-test*
 *.out
 /mdview

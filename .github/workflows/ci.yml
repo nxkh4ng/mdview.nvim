@@ -17,10 +17,13 @@ jobs:
           go-version-file: go.mod
           cache: true
           cache-dependency-path: go.sum
-      - name: gofmt
-        run: |
-          test -z "$(gofmt -l $(git ls-files '*.go'))"
+      - name: gofumpt
+        run: make fmt-check
       - name: vet
         run: go vet ./...
+      - name: lint
+        uses: golangci/golangci-lint-action@v8
+        with:
+          version: v2.16.0
       - name: test
         run: go test -race ./...

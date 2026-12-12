@@ -3,6 +3,7 @@ LOCAL_BUILD_PATH = $(HOME)/.local/share/nvim/mdview.nvim
 
 LDFLAGS = -s -w
 GO_FLAGS = -trimpath -ldflags="$(LDFLAGS)"
+GO_FILES = $(shell git ls-files --cached --others --exclude-standard '*.go')
 
 .PHONY: dev run clean test test-race lint fmt fmt-check fix fix-check
 
@@ -35,7 +36,7 @@ fix:
 	go fix ./...
 
 fmt:
-	gofmt -w .
+	gofmt -w $(GO_FILES)
 
 fmt-check:
-	test -z "$$(gofmt -l .)"
+	test -z "$$(gofmt -l $(GO_FILES))"
