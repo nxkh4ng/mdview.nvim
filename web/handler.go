@@ -14,12 +14,12 @@ import (
 	"mdview.nvim/render"
 )
 
-type ContentRequest struct {
+type contentRequest struct {
 	Content string `json:"content"`
 	BaseDir string `json:"base_dir"`
 }
 
-type ScrollRequest struct {
+type scrollRequest struct {
 	CursorLine int `json:"cursor_line"`
 }
 
@@ -33,8 +33,8 @@ func handleContent(renderer *render.Renderer, hub *broker.Broker, maxBodySize in
 			return
 		}
 
-		// Parse JSON into ContentRequest
-		var req ContentRequest
+		// Parse JSON into contentRequest
+		var req contentRequest
 		if err = json.Unmarshal(body, &req); err != nil {
 			http.Error(w, "invalid JSON", http.StatusBadRequest)
 			return
@@ -64,7 +64,7 @@ func handleScroll(hub *broker.Broker, maxBodySize int) http.HandlerFunc {
 			return
 		}
 
-		var req ScrollRequest
+		var req scrollRequest
 		if err = json.Unmarshal(body, &req); err != nil {
 			http.Error(w, "invalid JSON", http.StatusBadRequest)
 			return

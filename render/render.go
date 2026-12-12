@@ -47,7 +47,7 @@ func newGoldmark(baseDir string) goldmark.Markdown {
 	if baseDir != "" {
 		transformers = append(
 			transformers,
-			util.Prioritized(&AssetRewriter{BaseDir: baseDir}, 50),
+			util.Prioritized(&assetRewriter{BaseDir: baseDir}, 50),
 		)
 	}
 
@@ -78,7 +78,7 @@ func newGoldmark(baseDir string) goldmark.Markdown {
 
 		goldmark.WithRendererOptions(
 			renderer.WithNodeRenderers(
-				util.Prioritized(NewLineNumberRenderer(), 0),
+				util.Prioritized(newLineNumberRenderer(), 0),
 			),
 		),
 	)
@@ -122,7 +122,7 @@ func (r *Renderer) render(source []byte, baseDir string) ([]byte, error) {
 }
 
 // stampLineNumbers sets data-source-line on block nodes that are
-// NOT handled by LineNumberRenderer at render time.
+// NOT handled by lineNumberRenderer at render time.
 func stampLineNumbers(doc ast.Node, source []byte) {
 	ast.Walk(doc, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
 		if !entering {
@@ -137,7 +137,7 @@ func stampLineNumbers(doc ast.Node, source []byte) {
 			return ast.WalkContinue, nil
 		}
 
-		// Skip nodes that LineNumberRenderer handles (they get it at render time)
+		// Skip nodes that lineNumberRenderer handles (they get it at render time)
 		switch n.Kind() {
 		case ast.KindParagraph, ast.KindHeading, ast.KindBlockquote,
 			ast.KindListItem, ast.KindThematicBreak:
