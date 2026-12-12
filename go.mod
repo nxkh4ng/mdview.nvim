@@ -1,6 +1,6 @@
 module mdview.nvim
 
-go 1.26.3
+go 1.27.4
 
 require (
 	github.com/alecthomas/chroma/v2 v2.26.1

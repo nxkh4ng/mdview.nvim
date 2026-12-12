@@ -94,12 +94,12 @@ func handleSSE(hub *broker.Broker) http.HandlerFunc {
 		defer unsubscribe()
 
 		if c := hub.Latest(broker.TypeContent); c != "" {
-			fmt.Fprintln(w, "data:", c)
-			fmt.Fprintln(w)
+			_, _ = fmt.Fprintln(w, "data:", c)
+			_, _ = fmt.Fprintln(w)
 		}
 		if s := hub.Latest(broker.TypeScroll); s != "" {
-			fmt.Fprintln(w, "data:", s)
-			fmt.Fprintln(w)
+			_, _ = fmt.Fprintln(w, "data:", s)
+			_, _ = fmt.Fprintln(w)
 		}
 		flusher.Flush()
 
@@ -111,8 +111,8 @@ func handleSSE(hub *broker.Broker) http.HandlerFunc {
 				if !ok {
 					return
 				}
-				fmt.Fprintln(w, "data:", event)
-				fmt.Fprintln(w)
+				_, _ = fmt.Fprintln(w, "data:", event)
+				_, _ = fmt.Fprintln(w)
 				flusher.Flush()
 			case <-r.Context().Done():
 				// Browser close tab or disconnect
@@ -136,6 +136,7 @@ func handleLocalFiles() http.HandlerFunc {
 			filePath = filepath.Join("/", filePath)
 		}
 
+		w.Header().Set("X-Content-Type-Options", "nosniff")
 		http.ServeFile(w, r, filePath)
 	}
 }

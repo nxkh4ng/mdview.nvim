@@ -1,0 +1,58 @@
+version: "2"
+
+linters:
+  default: standard
+  enable:
+    - bodyclose
+    - containedctx
+    - errorlint
+    - gosec
+    - misspell
+    - nilerr
+    - nolintlint
+    - predeclared
+    - unconvert
+    - unparam
+    - usestdlibvars
+    - wastedassign
+  settings:
+    # G104 duplicates errcheck (already enabled); avoid double-reporting.
+    gosec:
+      excludes:
+        - G104
+    nolintlint:
+      require-explanation: true
+      require-specific: true
+  exclusions:
+    presets:
+      - std-error-handling
+      - common-false-positives
+    rules:
+      # Tests may ignore stream/body errors and unexported helper params.
+      - path: _test\.go
+        linters: [bodyclose, errcheck, gosec, unparam]
+      # goldmark node renderers write to an in-memory buffer; write errors are
+      # not actionable (upstream goldmark ignores them). ast.Walk's callback
+      # never returns an error here, so its return value is ignorable.
+      - linters: [errcheck]
+        text: 'Error return value of `(w\.Write|ast\.Walk)'
+      # Inherent to a local, single-user tool. Scoped to one file so the rule
+      # stays active everywhere else.
+      - path: browser\.go
+        linters: [gosec]
+        text: G204
+      - path: web/security\.go
+        linters: [gosec]
+        text: G124
+      - path: web/handler\.go
+        linters: [gosec]
+        text: G703
+
+formatters:
+  enable:
+    - gofumpt
+    - goimports
+
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0
