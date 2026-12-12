@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -29,7 +30,7 @@ type ScrollEvent struct {
 	CursorLine int    `json:"cursor_line"`
 }
 
-func handleContent(broker *Broker, maxBodySize, renderTimeout int) http.HandlerFunc {
+func handleContent(renderer *render.Renderer, broker *Broker, maxBodySize, renderTimeout int) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		// Read all body from request
 		r.Body = http.MaxBytesReader(w, r.Body, int64(maxBodySize)*1024*1024)
@@ -46,7 +47,10 @@ func handleContent(broker *Broker, maxBodySize, renderTimeout int) http.HandlerF
 			return
 		}
 
-		htmlData, err := render.RenderWithTimeout([]byte(req.Content), req.BaseDir, time.Duration(renderTimeout)*time.Second)
+		ctx, cancel := context.WithTimeout(r.Context(), time.Duration(renderTimeout)*time.Second)
+		defer cancel()
+
+		htmlData, err := renderer.Render(ctx, []byte(req.Content), req.BaseDir)
 		if err != nil {
 			http.Error(w, "cannot render markdown", http.StatusInternalServerError)
 			return

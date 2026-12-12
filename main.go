@@ -13,6 +13,8 @@ import (
 	"os/signal"
 	"syscall"
 	"time"
+
+	"mdview.nvim/render"
 )
 
 //go:embed static/*
@@ -58,7 +60,8 @@ func main() {
 	// and setup routes
 	mux := http.NewServeMux()
 	broker := NewBroker()
-	setupRoutes(mux, broker, *maxBodySize, *renderTimeout)
+	renderer := render.New()
+	setupRoutes(mux, broker, renderer, *maxBodySize, *renderTimeout)
 
 	// Route for /ping
 	// and / (static)
