@@ -1,4 +1,4 @@
-package main
+package render
 
 import (
 	"bytes"
@@ -10,13 +10,13 @@ import (
 	"github.com/yuin/goldmark/util"
 )
 
-type LineNumberRenderer struct{}
+type lineNumberRenderer struct{}
 
-func NewLineNumberRenderer() *LineNumberRenderer {
-	return &LineNumberRenderer{}
+func newLineNumberRenderer() *lineNumberRenderer {
+	return &lineNumberRenderer{}
 }
 
-func (r *LineNumberRenderer) RegisterFuncs(reg renderer.NodeRendererFuncRegisterer) {
+func (r *lineNumberRenderer) RegisterFuncs(reg renderer.NodeRendererFuncRegisterer) {
 	reg.Register(ast.KindParagraph, r.renderParagraph)
 	reg.Register(ast.KindHeading, r.renderHeading)
 	reg.Register(ast.KindBlockquote, r.renderBlockquote)
@@ -25,8 +25,7 @@ func (r *LineNumberRenderer) RegisterFuncs(reg renderer.NodeRendererFuncRegister
 }
 
 // lineOfNode computes the 1-based source line number for an AST node.
-// This function is a pure computation: source + node.Pos/node.Lines → int.
-// It can be reused by any extension (GitHub Alert, Mermaid, …).
+// It is a pure computation: source bytes plus node position/lines.
 func lineOfNode(source []byte, n ast.Node) int {
 	start := n.Pos()
 	if start < 0 {
@@ -39,7 +38,7 @@ func lineOfNode(source []byte, n ast.Node) int {
 	return bytes.Count(source[:start], []byte("\n")) + 1
 }
 
-func (r *LineNumberRenderer) renderParagraph(
+func (r *lineNumberRenderer) renderParagraph(
 	w util.BufWriter, source []byte, n ast.Node, entering bool,
 ) (ast.WalkStatus, error) {
 	if entering {
@@ -55,7 +54,7 @@ func (r *LineNumberRenderer) renderParagraph(
 	return ast.WalkContinue, nil
 }
 
-func (r *LineNumberRenderer) renderHeading(
+func (r *lineNumberRenderer) renderHeading(
 	w util.BufWriter, source []byte, n ast.Node, entering bool,
 ) (ast.WalkStatus, error) {
 	h := n.(*ast.Heading)
@@ -72,7 +71,7 @@ func (r *LineNumberRenderer) renderHeading(
 	return ast.WalkContinue, nil
 }
 
-func (r *LineNumberRenderer) renderBlockquote(
+func (r *lineNumberRenderer) renderBlockquote(
 	w util.BufWriter, source []byte, n ast.Node, entering bool,
 ) (ast.WalkStatus, error) {
 	if entering {
@@ -88,7 +87,7 @@ func (r *LineNumberRenderer) renderBlockquote(
 	return ast.WalkContinue, nil
 }
 
-func (r *LineNumberRenderer) renderListItem(
+func (r *lineNumberRenderer) renderListItem(
 	w util.BufWriter, source []byte, n ast.Node, entering bool,
 ) (ast.WalkStatus, error) {
 	if entering {
@@ -104,7 +103,7 @@ func (r *LineNumberRenderer) renderListItem(
 	return ast.WalkContinue, nil
 }
 
-func (r *LineNumberRenderer) renderThematicBreak(
+func (r *lineNumberRenderer) renderThematicBreak(
 	w util.BufWriter, source []byte, n ast.Node, entering bool,
 ) (ast.WalkStatus, error) {
 	if entering {

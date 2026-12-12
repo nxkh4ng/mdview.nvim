@@ -1,6 +1,7 @@
-package main
+package web
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -8,26 +9,21 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"mdview.nvim/broker"
+	"mdview.nvim/render"
 )
 
-type ContentRequest struct {
+type contentRequest struct {
 	Content string `json:"content"`
 	BaseDir string `json:"base_dir"`
 }
-type ContentEvent struct {
-	Type string `json:"type"`
-	HTML string `json:"html"`
-}
 
-type ScrollRequest struct {
+type scrollRequest struct {
 	CursorLine int `json:"cursor_line"`
 }
-type ScrollEvent struct {
-	Type       string `json:"type"`
-	CursorLine int    `json:"cursor_line"`
-}
 
-func handleContent(broker *Broker, maxBodySize, renderTimeout int) http.HandlerFunc {
+func handleContent(renderer *render.Renderer, hub *broker.Broker, maxBodySize int, renderTimeout time.Duration) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		// Read all body from request
 		r.Body = http.MaxBytesReader(w, r.Body, int64(maxBodySize)*1024*1024)
@@ -37,43 +33,29 @@ func handleContent(broker *Broker, maxBodySize, renderTimeout int) http.HandlerF
 			return
 		}
 
-		// Parse JSON into ContentRequest
-		var req ContentRequest
+		// Parse JSON into contentRequest
+		var req contentRequest
 		if err = json.Unmarshal(body, &req); err != nil {
 			http.Error(w, "invalid JSON", http.StatusBadRequest)
 			return
 		}
 
-		htmlData, err := markdownToHTMLWithTimeout([]byte(req.Content), req.BaseDir, time.Duration(renderTimeout)*time.Second)
+		ctx, cancel := context.WithTimeout(r.Context(), renderTimeout)
+		defer cancel()
+
+		htmlData, err := renderer.Render(ctx, []byte(req.Content), req.BaseDir)
 		if err != nil {
 			http.Error(w, "cannot render markdown", http.StatusInternalServerError)
 			return
 		}
 
-		// Create event struct that send to browser
-		event := ContentEvent{
-			Type: "content",
-			HTML: string(htmlData),
-		}
+		hub.Publish(broker.Event{Type: broker.TypeContent, HTML: string(htmlData)})
 
-		// Marshal this struct into JSON string
-		eventJSON, err := json.Marshal(event)
-		if err != nil {
-			http.Error(w, "cannot marshal event", http.StatusInternalServerError)
-			return
-		}
-
-		broker.SetLatestContent(string(eventJSON))
-
-		// Send to all clients through broker
-		broker.Broadcast(string(eventJSON))
-
-		// Return 204
 		w.WriteHeader(http.StatusNoContent)
 	}
 }
 
-func handleScroll(broker *Broker, maxBodySize int) http.HandlerFunc {
+func handleScroll(hub *broker.Broker, maxBodySize int) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		r.Body = http.MaxBytesReader(w, r.Body, int64(maxBodySize)*1024*1024)
 		body, err := io.ReadAll(r.Body)
@@ -82,32 +64,19 @@ func handleScroll(broker *Broker, maxBodySize int) http.HandlerFunc {
 			return
 		}
 
-		var req ScrollRequest
+		var req scrollRequest
 		if err = json.Unmarshal(body, &req); err != nil {
 			http.Error(w, "invalid JSON", http.StatusBadRequest)
 			return
 		}
 
-		event := ScrollEvent{
-			Type:       "scroll",
-			CursorLine: req.CursorLine,
-		}
-
-		eventJSON, err := json.Marshal(event)
-		if err != nil {
-			http.Error(w, "cannot marshal event", http.StatusInternalServerError)
-			return
-		}
-
-		broker.SetLatestScroll(string(eventJSON))
-
-		broker.Broadcast(string(eventJSON))
+		hub.Publish(broker.Event{Type: broker.TypeScroll, CursorLine: req.CursorLine})
 
 		w.WriteHeader(http.StatusNoContent)
 	}
 }
 
-func handleSSE(broker *Broker) http.HandlerFunc {
+func handleSSE(hub *broker.Broker) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		// SSE required headers
 		w.Header().Set("Content-Type", "text/event-stream")
@@ -121,16 +90,14 @@ func handleSSE(broker *Broker) http.HandlerFunc {
 			return
 		}
 
-		// Add new client to broker,
-		// and done, remove it
-		client := broker.Add()
-		defer broker.Remove(client)
+		events, unsubscribe := hub.Subscribe()
+		defer unsubscribe()
 
-		if c := broker.GetLatestContent(); c != "" {
+		if c := hub.Latest(broker.TypeContent); c != "" {
 			fmt.Fprintln(w, "data:", c)
 			fmt.Fprintln(w)
 		}
-		if s := broker.GetLatestScroll(); s != "" {
+		if s := hub.Latest(broker.TypeScroll); s != "" {
 			fmt.Fprintln(w, "data:", s)
 			fmt.Fprintln(w)
 		}
@@ -140,7 +107,10 @@ func handleSSE(broker *Broker) http.HandlerFunc {
 		// write to response
 		for {
 			select {
-			case event := <-client.Events:
+			case event, ok := <-events:
+				if !ok {
+					return
+				}
 				fmt.Fprintln(w, "data:", event)
 				fmt.Fprintln(w)
 				flusher.Flush()

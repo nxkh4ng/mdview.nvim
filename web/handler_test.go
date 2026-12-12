@@ -1,4 +1,4 @@
-package main
+package web
 
 import (
 	"context"
@@ -10,6 +10,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"mdview.nvim/broker"
+	"mdview.nvim/render"
 )
 
 func setupTestBaseDir(t *testing.T) string {
@@ -79,8 +82,8 @@ func TestHandleLocalFiles_NonExistentFile(t *testing.T) {
 // ── handleContent tests ──
 
 func TestHandleContent_ValidContent(t *testing.T) {
-	broker := NewBroker()
-	handler := handleContent(broker, 10, 10)
+	hub := broker.New()
+	handler := handleContent(render.New(), hub, 10, 10*time.Second)
 
 	body := `{"content":"# hello","base_dir":""}`
 	req := httptest.NewRequest(http.MethodPost, "/content", strings.NewReader(body))
@@ -94,8 +97,8 @@ func TestHandleContent_ValidContent(t *testing.T) {
 }
 
 func TestHandleContent_InvalidJSON(t *testing.T) {
-	broker := NewBroker()
-	handler := handleContent(broker, 10, 10)
+	hub := broker.New()
+	handler := handleContent(render.New(), hub, 10, 10*time.Second)
 
 	req := httptest.NewRequest(http.MethodPost, "/content", strings.NewReader(`not json`))
 	req.Header.Set("Content-Type", "application/json")
@@ -108,8 +111,8 @@ func TestHandleContent_InvalidJSON(t *testing.T) {
 }
 
 func TestHandleContent_OversizedBody(t *testing.T) {
-	broker := NewBroker()
-	handler := handleContent(broker, 1, 10) // 1MB limit
+	hub := broker.New()
+	handler := handleContent(render.New(), hub, 1, 10*time.Second) // 1MB limit
 
 	// Send > 1MB
 	req := httptest.NewRequest(http.MethodPost, "/content", strings.NewReader(strings.Repeat("a", 2*1024*1024)))
@@ -123,8 +126,8 @@ func TestHandleContent_OversizedBody(t *testing.T) {
 }
 
 func TestHandleContent_WithBaseDir(t *testing.T) {
-	broker := NewBroker()
-	handler := handleContent(broker, 10, 10)
+	hub := broker.New()
+	handler := handleContent(render.New(), hub, 10, 10*time.Second)
 
 	body := `{"content":"![](image.png)","base_dir":"/home/user/docs"}`
 	req := httptest.NewRequest(http.MethodPost, "/content", strings.NewReader(body))
@@ -138,11 +141,12 @@ func TestHandleContent_WithBaseDir(t *testing.T) {
 }
 
 func TestHandleContent_BroadcastsEvent(t *testing.T) {
-	broker := NewBroker()
-	handler := handleContent(broker, 10, 10)
+	hub := broker.New()
+	handler := handleContent(render.New(), hub, 10, 10*time.Second)
 
 	// Register an SSE client to verify broadcast
-	client := broker.Add()
+	client, unsub := hub.Subscribe()
+	defer unsub()
 
 	body := `{"content":"# hello","base_dir":""}`
 	req := httptest.NewRequest(http.MethodPost, "/content", strings.NewReader(body))
@@ -155,8 +159,8 @@ func TestHandleContent_BroadcastsEvent(t *testing.T) {
 	}
 
 	select {
-	case event := <-client.Events:
-		var ev ContentEvent
+	case event := <-client:
+		var ev broker.Event
 		if err := json.Unmarshal([]byte(event), &ev); err != nil {
 			t.Fatalf("invalid event JSON: %v", err)
 		}
@@ -171,7 +175,7 @@ func TestHandleContent_BroadcastsEvent(t *testing.T) {
 	}
 
 	// Also verify latest content was stored
-	if broker.GetLatestContent() == "" {
+	if hub.Latest(broker.TypeContent) == "" {
 		t.Error("expected latest content to be set")
 	}
 }
@@ -181,8 +185,8 @@ func TestHandleContent_BroadcastsEvent(t *testing.T) {
 func TestHandleScroll_Valid(t *testing.T) {
 	t.Parallel()
 
-	broker := NewBroker()
-	handler := handleScroll(broker, 10)
+	hub := broker.New()
+	handler := handleScroll(hub, 10)
 
 	body := `{"cursor_line":42}`
 	req := httptest.NewRequest(http.MethodPost, "/scroll", strings.NewReader(body))
@@ -194,7 +198,7 @@ func TestHandleScroll_Valid(t *testing.T) {
 		t.Errorf("expected 204, got %d", w.Code)
 	}
 
-	if broker.GetLatestScroll() == "" {
+	if hub.Latest(broker.TypeScroll) == "" {
 		t.Error("expected latest scroll to be set")
 	}
 }
@@ -202,8 +206,8 @@ func TestHandleScroll_Valid(t *testing.T) {
 func TestHandleScroll_InvalidJSON(t *testing.T) {
 	t.Parallel()
 
-	broker := NewBroker()
-	handler := handleScroll(broker, 10)
+	hub := broker.New()
+	handler := handleScroll(hub, 10)
 
 	req := httptest.NewRequest(http.MethodPost, "/scroll", strings.NewReader(`not json`))
 	req.Header.Set("Content-Type", "application/json")
@@ -218,8 +222,8 @@ func TestHandleScroll_InvalidJSON(t *testing.T) {
 func TestHandleScroll_OversizedBody(t *testing.T) {
 	t.Parallel()
 
-	broker := NewBroker()
-	handler := handleScroll(broker, 1) // 1MB limit
+	hub := broker.New()
+	handler := handleScroll(hub, 1) // 1MB limit
 
 	req := httptest.NewRequest(http.MethodPost, "/scroll", strings.NewReader(strings.Repeat("a", 2*1024*1024)))
 	req.Header.Set("Content-Type", "application/json")
@@ -234,10 +238,11 @@ func TestHandleScroll_OversizedBody(t *testing.T) {
 func TestHandleScroll_BroadcastsEvent(t *testing.T) {
 	t.Parallel()
 
-	broker := NewBroker()
-	handler := handleScroll(broker, 10)
+	hub := broker.New()
+	handler := handleScroll(hub, 10)
 
-	client := broker.Add()
+	client, unsub := hub.Subscribe()
+	defer unsub()
 
 	body := `{"cursor_line":7}`
 	req := httptest.NewRequest(http.MethodPost, "/scroll", strings.NewReader(body))
@@ -250,8 +255,8 @@ func TestHandleScroll_BroadcastsEvent(t *testing.T) {
 	}
 
 	select {
-	case event := <-client.Events:
-		var ev ScrollEvent
+	case event := <-client:
+		var ev broker.Event
 		if err := json.Unmarshal([]byte(event), &ev); err != nil {
 			t.Fatalf("invalid event JSON: %v", err)
 		}
@@ -287,19 +292,52 @@ func (f *flushRecorder) Flush() {
 	}
 }
 
+// startHandler runs h in a goroutine and returns a channel closed when it returns.
+// Tests must receive from the channel before reading the recorder, so the
+// handler's writes happen-before those reads (-race clean).
+func startHandler(
+	h http.HandlerFunc, w http.ResponseWriter, req *http.Request,
+) <-chan struct{} {
+	done := make(chan struct{})
+	go func() {
+		h(w, req)
+		close(done)
+	}()
+	return done
+}
+
+func waitFlushed(t *testing.T, w *flushRecorder) {
+	t.Helper()
+	select {
+	case <-w.flushed:
+	case <-time.After(time.Second):
+		t.Fatal("timeout waiting for flush")
+	}
+}
+
+func waitDone(t *testing.T, done <-chan struct{}) {
+	t.Helper()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("handler did not exit within 1s")
+	}
+}
+
 func TestHandleSSE_Headers(t *testing.T) {
 	t.Parallel()
 
-	broker := NewBroker()
-	handler := handleSSE(broker)
+	hub := broker.New()
+	handler := handleSSE(hub)
 
 	ctx, cancel := context.WithCancel(t.Context())
 	req := httptest.NewRequest(http.MethodGet, "/events", nil).WithContext(ctx)
 	w := newFlushRecorder()
 
-	go handler(w, req)
-	time.Sleep(50 * time.Millisecond)
+	done := startHandler(handler, w, req)
+	waitFlushed(t, w)
 	cancel()
+	waitDone(t, done)
 
 	if w.Header().Get("Content-Type") != "text/event-stream" {
 		t.Errorf("expected Content-Type text/event-stream, got %q", w.Header().Get("Content-Type"))
@@ -315,25 +353,22 @@ func TestHandleSSE_Headers(t *testing.T) {
 func TestHandleSSE_SendsLatestOnConnect(t *testing.T) {
 	t.Parallel()
 
-	broker := NewBroker()
-	broker.SetLatestContent(`{"type":"content","html":"<p>hello</p>"}`)
-	broker.SetLatestScroll(`{"type":"scroll","cursor_line":42}`)
+	hub := broker.New()
+	hub.Publish(broker.Event{Type: broker.TypeContent, HTML: "<p>hello</p>"})
+	hub.Publish(broker.Event{Type: broker.TypeScroll, CursorLine: 42})
 
-	handler := handleSSE(broker)
+	handler := handleSSE(hub)
 
 	ctx, cancel := context.WithCancel(t.Context())
 	req := httptest.NewRequest(http.MethodGet, "/events", nil).WithContext(ctx)
 	w := newFlushRecorder()
 
-	go handler(w, req)
+	done := startHandler(handler, w, req)
 
 	// Wait for initial flush
-	select {
-	case <-w.flushed:
-	case <-time.After(time.Second):
-		t.Fatal("timeout waiting for initial flush")
-	}
+	waitFlushed(t, w)
 	cancel()
+	waitDone(t, done)
 
 	body := w.Body.String()
 	if !strings.Contains(body, "hello") {
@@ -347,60 +382,43 @@ func TestHandleSSE_SendsLatestOnConnect(t *testing.T) {
 func TestHandleSSE_ExitsOnCancel(t *testing.T) {
 	t.Parallel()
 
-	broker := NewBroker()
-	handler := handleSSE(broker)
+	hub := broker.New()
+	handler := handleSSE(hub)
 
 	ctx, cancel := context.WithCancel(t.Context())
 	req := httptest.NewRequest(http.MethodGet, "/events", nil).WithContext(ctx)
 	w := newFlushRecorder()
 
-	done := make(chan struct{})
-	go func() {
-		handler(w, req)
-		close(done)
-	}()
+	done := startHandler(handler, w, req)
 
 	// Wait for initial flush, then cancel
-	select {
-	case <-w.flushed:
-	case <-time.After(time.Second):
-		t.Fatal("timeout waiting for initial flush")
-	}
+	waitFlushed(t, w)
 	cancel()
-
-	select {
-	case <-done:
-		// handler exited — good
-	case <-time.After(time.Second):
-		t.Fatal("handler did not exit within 1s after context cancel")
-	}
+	waitDone(t, done)
 }
 
 func TestHandleSSE_ForwardsEvents(t *testing.T) {
 	t.Parallel()
 
-	broker := NewBroker()
-	handler := handleSSE(broker)
+	hub := broker.New()
+	handler := handleSSE(hub)
 
 	ctx, cancel := context.WithCancel(t.Context())
 	req := httptest.NewRequest(http.MethodGet, "/events", nil).WithContext(ctx)
 	w := newFlushRecorder()
 
-	go handler(w, req)
+	done := startHandler(handler, w, req)
 
 	// Wait for initial flush
-	select {
-	case <-w.flushed:
-	case <-time.After(time.Second):
-		t.Fatal("timeout waiting for initial flush")
-	}
+	waitFlushed(t, w)
 
 	// Broadcast an event after SSE client is connected
-	broker.Broadcast(`{"type":"scroll","cursor_line":99}`)
+	hub.Publish(broker.Event{Type: broker.TypeScroll, CursorLine: 99})
 
-	// Give handler time to process and flush
-	time.Sleep(200 * time.Millisecond)
+	// Wait for the handler to write and flush the broadcasted event
+	waitFlushed(t, w)
 	cancel()
+	waitDone(t, done)
 
 	body := w.Body.String()
 	if !strings.Contains(body, "99") {

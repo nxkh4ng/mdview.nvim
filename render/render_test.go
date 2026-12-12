@@ -1,10 +1,12 @@
-package main
+package render
 
 import (
 	"bytes"
+	"context"
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/yuin/goldmark/ast"
@@ -12,8 +14,45 @@ import (
 	"github.com/yuin/goldmark/text"
 )
 
+// testRenderer is shared across tests and benchmarks to reuse the markdown cache.
+var testRenderer = New()
+
+func renderMD(source []byte, baseDir string) ([]byte, error) {
+	return testRenderer.Render(context.Background(), source, baseDir)
+}
+
+func TestRenderer_CanceledContext(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	if _, err := New().Render(ctx, []byte("# hi"), ""); err == nil {
+		t.Fatal("expected error for canceled context")
+	}
+}
+
+func TestRenderer_ConcurrentBaseDirs(t *testing.T) {
+	r := New()
+
+	var wg sync.WaitGroup
+	for i := range 8 {
+		wg.Go(func() {
+			baseDir := "/base/" + strconv.Itoa(i)
+			html, err := r.Render(context.Background(), []byte("![](img.png)"), baseDir)
+			if err != nil {
+				t.Errorf("baseDir %s: %v", baseDir, err)
+				return
+			}
+			want := "/local/base/" + strconv.Itoa(i) + "/img.png"
+			if !bytes.Contains(html, []byte(want)) {
+				t.Errorf("baseDir %s: missing %q in %s", baseDir, want, html)
+			}
+		})
+	}
+	wg.Wait()
+}
+
 func TestMarkdownToHTML_SimpleParagraph(t *testing.T) {
-	html, err := markdownToHTML([]byte("hello"), "")
+	html, err := renderMD([]byte("hello"), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -27,7 +66,7 @@ func TestMarkdownToHTML_SimpleParagraph(t *testing.T) {
 }
 
 func TestMarkdownToHTML_Heading(t *testing.T) {
-	html, err := markdownToHTML([]byte("# Title"), "")
+	html, err := renderMD([]byte("# Title"), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,7 +81,7 @@ func TestMarkdownToHTML_Heading(t *testing.T) {
 
 func TestMarkdownToHTML_Table(t *testing.T) {
 	input := []byte("| A | B |\n|---|---|\n| 1 | 2 |")
-	html, err := markdownToHTML(input, "")
+	html, err := renderMD(input, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,7 +99,7 @@ func TestMarkdownToHTML_Table(t *testing.T) {
 
 func TestMarkdownToHTML_List(t *testing.T) {
 	input := []byte("- item 1\n- item 2")
-	html, err := markdownToHTML(input, "")
+	html, err := renderMD(input, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +114,7 @@ func TestMarkdownToHTML_List(t *testing.T) {
 
 func TestMarkdownToHTML_CodeBlock(t *testing.T) {
 	input := []byte("```go\nfmt.Println(\"hello\")\n```")
-	html, err := markdownToHTML(input, "")
+	html, err := renderMD(input, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +129,7 @@ func TestMarkdownToHTML_CodeBlock(t *testing.T) {
 
 func TestDataLineInjection_Simple(t *testing.T) {
 	input := []byte("hello\n\nworld")
-	html, err := markdownToHTML(input, "")
+	html, err := renderMD(input, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,7 +144,7 @@ func TestDataLineInjection_Simple(t *testing.T) {
 
 func TestDataLineInjection_Table(t *testing.T) {
 	input := []byte("| A | B |\n|---|---|\n| 1 | 2 |")
-	html, err := markdownToHTML(input, "")
+	html, err := renderMD(input, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,7 +160,7 @@ func TestDataLineInjection_Table(t *testing.T) {
 
 func TestDataLineInjection_DefinitionList(t *testing.T) {
 	input := []byte("term\n: definition")
-	html, err := markdownToHTML(input, "")
+	html, err := renderMD(input, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,7 +180,7 @@ func TestDataLineInjection_HTMLBlock(t *testing.T) {
 	// Raw HTML block: kbd should NOT have data-source-line
 	// (it's raw HTML passthrough, not a goldmark AST node)
 	input := []byte("before\n\n<kbd>Ctrl</kbd>\n\nafter")
-	html, err := markdownToHTML(input, "")
+	html, err := renderMD(input, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -155,7 +194,7 @@ func TestDataLineInjection_HTMLBlock(t *testing.T) {
 }
 
 func TestDataLineInjection_EmptyInput(t *testing.T) {
-	html, err := markdownToHTML([]byte(""), "")
+	html, err := renderMD([]byte(""), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -166,7 +205,7 @@ func TestDataLineInjection_EmptyInput(t *testing.T) {
 }
 
 func TestAssetRewriter_LocalImage(t *testing.T) {
-	html, err := markdownToHTML([]byte("![](image.png)"), "/home/user/docs")
+	html, err := renderMD([]byte("![](image.png)"), "/home/user/docs")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -177,7 +216,7 @@ func TestAssetRewriter_LocalImage(t *testing.T) {
 }
 
 func TestAssetRewriter_LocalLink(t *testing.T) {
-	html, err := markdownToHTML([]byte("[doc](doc.pdf)"), "/home/user/docs")
+	html, err := renderMD([]byte("[doc](doc.pdf)"), "/home/user/docs")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -188,7 +227,7 @@ func TestAssetRewriter_LocalLink(t *testing.T) {
 }
 
 func TestAssetRewriter_AbsolutePathSkipped(t *testing.T) {
-	html, err := markdownToHTML([]byte("![](/absolute/image.png)"), "/home/user/docs")
+	html, err := renderMD([]byte("![](/absolute/image.png)"), "/home/user/docs")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -199,7 +238,7 @@ func TestAssetRewriter_AbsolutePathSkipped(t *testing.T) {
 }
 
 func TestAssetRewriter_ExternalURLSkipped(t *testing.T) {
-	html, err := markdownToHTML([]byte("![img](https://example.com/foo.png)"), "/home/user/docs")
+	html, err := renderMD([]byte("![img](https://example.com/foo.png)"), "/home/user/docs")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -210,7 +249,7 @@ func TestAssetRewriter_ExternalURLSkipped(t *testing.T) {
 }
 
 func TestAssetRewriter_EmptyBaseDir(t *testing.T) {
-	html, err := markdownToHTML([]byte("![](image.png)"), "")
+	html, err := renderMD([]byte("![](image.png)"), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -221,7 +260,7 @@ func TestAssetRewriter_EmptyBaseDir(t *testing.T) {
 }
 
 func TestMarkdownToHTML_Strikethrough(t *testing.T) {
-	html, err := markdownToHTML([]byte("~~striked~~"), "")
+	html, err := renderMD([]byte("~~striked~~"), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -233,7 +272,7 @@ func TestMarkdownToHTML_Strikethrough(t *testing.T) {
 
 func TestMarkdownToHTML_TaskList(t *testing.T) {
 	input := []byte("- [ ] todo\n- [x] done")
-	html, err := markdownToHTML(input, "")
+	html, err := renderMD(input, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -248,7 +287,7 @@ func TestMarkdownToHTML_TaskList(t *testing.T) {
 
 func TestMarkdownToHTML_DefinitionList(t *testing.T) {
 	input := []byte("term\n: definition")
-	html, err := markdownToHTML(input, "")
+	html, err := renderMD(input, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -265,7 +304,7 @@ func TestMarkdownToHTML_DefinitionList(t *testing.T) {
 }
 
 func TestMarkdownToHTML_Linkify(t *testing.T) {
-	html, err := markdownToHTML([]byte("visit https://example.com"), "")
+	html, err := renderMD([]byte("visit https://example.com"), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -276,7 +315,7 @@ func TestMarkdownToHTML_Linkify(t *testing.T) {
 }
 
 func TestMarkdownToHTML_WindowsBackslash(t *testing.T) {
-	html, err := markdownToHTML([]byte("![img](image.png)"), "C:\\Users\\docs")
+	html, err := renderMD([]byte("![img](image.png)"), "C:\\Users\\docs")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -328,7 +367,7 @@ func BenchmarkMarkdownToHTML_Short(b *testing.B) {
 	src := benchSource(50)
 
 	for b.Loop() {
-		markdownToHTML(src, "")
+		renderMD(src, "")
 	}
 }
 
@@ -336,7 +375,7 @@ func BenchmarkMarkdownToHTML_Medium(b *testing.B) {
 	src := benchSource(500)
 
 	for b.Loop() {
-		markdownToHTML(src, "")
+		renderMD(src, "")
 	}
 }
 
@@ -344,7 +383,7 @@ func BenchmarkMarkdownToHTML_Large(b *testing.B) {
 	src := benchSource(5000)
 
 	for b.Loop() {
-		markdownToHTML(src, "")
+		renderMD(src, "")
 	}
 }
 
@@ -352,7 +391,7 @@ func BenchmarkMarkdownToHTML_TestFile(b *testing.B) {
 	src := benchTestMD
 
 	for b.Loop() {
-		markdownToHTML(src, "")
+		renderMD(src, "")
 	}
 }
 
@@ -360,7 +399,7 @@ func BenchmarkMarkdownToHTML_TestFile(b *testing.B) {
 
 func BenchmarkLineOfNode(b *testing.B) {
 	src := []byte("# Title\n\nParagraph with **bold**.\n\n- item 1\n- item 2\n")
-	md := getMarkdown("")
+	md := testRenderer.markdown("")
 	reader := text.NewReader(src)
 	doc := md.Parser().Parse(reader, parser.WithContext(parser.NewContext()))
 
@@ -381,7 +420,7 @@ func BenchmarkLineOfNode(b *testing.B) {
 
 func BenchmarkStampLineNumbers(b *testing.B) {
 	src := benchTestMD
-	md := getMarkdown("")
+	md := testRenderer.markdown("")
 	reader := text.NewReader(src)
 	doc := md.Parser().Parse(reader, parser.WithContext(parser.NewContext()))
 
@@ -391,7 +430,7 @@ func BenchmarkStampLineNumbers(b *testing.B) {
 }
 
 func TestAssetRewriter_MailtoLink(t *testing.T) {
-	html, err := markdownToHTML([]byte("[email](mailto:test@test.com)"), "/home/user/docs")
+	html, err := renderMD([]byte("[email](mailto:test@test.com)"), "/home/user/docs")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -402,7 +441,7 @@ func TestAssetRewriter_MailtoLink(t *testing.T) {
 
 func TestAlertNoteHTML(t *testing.T) {
 	input := []byte("> [!NOTE]\n> Highlights information that users should take into account, even when skimming.\n")
-	html, err := markdownToHTML(input, "")
+	html, err := renderMD(input, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -432,7 +471,7 @@ func TestAlertNoteHTML(t *testing.T) {
 
 func TestAlertWarningHTML(t *testing.T) {
 	input := []byte("> [!WARNING]\n> Proceed with caution.\n")
-	html, err := markdownToHTML(input, "")
+	html, err := renderMD(input, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -447,7 +486,7 @@ func TestAlertWarningHTML(t *testing.T) {
 
 func TestAlertRegularBlockquoteFallback(t *testing.T) {
 	input := []byte("> This is a regular blockquote.\n")
-	html, err := markdownToHTML(input, "")
+	html, err := renderMD(input, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -462,7 +501,7 @@ func TestAlertRegularBlockquoteFallback(t *testing.T) {
 
 func TestAlertCustomTitle(t *testing.T) {
 	input := []byte("> [!NOTE] Extra text here\n")
-	html, err := markdownToHTML(input, "")
+	html, err := renderMD(input, "")
 	if err != nil {
 		t.Fatal(err)
 	}

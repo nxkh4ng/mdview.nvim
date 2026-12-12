@@ -3,7 +3,7 @@ version: 2
 project_name: mdview
 
 builds:
-  - dir: server
+  - dir: .
     binary: mdview
     env:
       - CGO_ENABLED=0

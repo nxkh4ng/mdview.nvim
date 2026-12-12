@@ -1,4 +1,4 @@
-package main
+package render
 
 import (
 	"path"
@@ -9,11 +9,11 @@ import (
 	"github.com/yuin/goldmark/text"
 )
 
-type AssetRewriter struct {
+type assetRewriter struct {
 	BaseDir string
 }
 
-func (r *AssetRewriter) Transform(doc *ast.Document, reader text.Reader, pc parser.Context) {
+func (r *assetRewriter) Transform(doc *ast.Document, reader text.Reader, pc parser.Context) {
 	if r.BaseDir == "" {
 		return
 	}

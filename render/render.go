@@ -1,4 +1,4 @@
-package main
+package render
 
 import (
 	"bytes"
@@ -6,7 +6,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"time"
 
 	chromahtml "github.com/alecthomas/chroma/v2/formatters/html"
 	"github.com/yuin/goldmark"
@@ -30,14 +29,16 @@ type result struct {
 	err  error
 }
 
-var (
-	baseMd = sync.OnceValue(func() goldmark.Markdown {
-		return newGoldmark("")
-	})
-	mdCache      sync.Map
-	renderMu     sync.Mutex
-	renderCancel context.CancelFunc
-)
+// Renderer renders markdown to HTML, caching one goldmark instance per
+// baseDir. The zero value is ready to use.
+type Renderer struct {
+	cache sync.Map // map[string]goldmark.Markdown
+}
+
+// New returns a Renderer.
+func New() *Renderer {
+	return &Renderer{}
+}
 
 func newGoldmark(baseDir string) goldmark.Markdown {
 	baseDir = strings.ReplaceAll(baseDir, "\\", "/")
@@ -46,7 +47,7 @@ func newGoldmark(baseDir string) goldmark.Markdown {
 	if baseDir != "" {
 		transformers = append(
 			transformers,
-			util.Prioritized(&AssetRewriter{BaseDir: baseDir}, 50),
+			util.Prioritized(&assetRewriter{BaseDir: baseDir}, 50),
 		)
 	}
 
@@ -77,58 +78,51 @@ func newGoldmark(baseDir string) goldmark.Markdown {
 
 		goldmark.WithRendererOptions(
 			renderer.WithNodeRenderers(
-				util.Prioritized(NewLineNumberRenderer(), 0),
+				util.Prioritized(newLineNumberRenderer(), 0),
 			),
 		),
 	)
 }
 
-func markdownToHTML(source []byte, baseDir string) ([]byte, error) {
+// Render converts source to HTML. Rendering runs in a goroutine so ctx can
+// stop the wait; goldmark itself cannot be interrupted.
+func (r *Renderer) Render(ctx context.Context, source []byte, baseDir string) ([]byte, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	ch := make(chan result, 1)
+	go func() {
+		html, err := r.render(source, baseDir)
+		ch <- result{html: html, err: err}
+	}()
+
+	select {
+	case res := <-ch:
+		return res.html, res.err
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func (r *Renderer) render(source []byte, baseDir string) ([]byte, error) {
 	var buf bytes.Buffer
 
-	md := getMarkdown(baseDir)
+	md := r.markdown(baseDir)
 
 	reader := text.NewReader(source)
 	doc := md.Parser().Parse(reader, parser.WithContext(parser.NewContext()))
 
 	stampLineNumbers(doc, source)
 
-	err := md.Renderer().Render(&buf, source, doc)
-	if err != nil {
+	if err := md.Renderer().Render(&buf, source, doc); err != nil {
 		return nil, err
 	}
 	return buf.Bytes(), nil
 }
 
-func markdownToHTMLWithTimeout(source []byte, baseDir string, timeout time.Duration) ([]byte, error) {
-	renderMu.Lock()
-	if renderCancel != nil {
-		renderCancel()
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	renderCancel = cancel
-	renderMu.Unlock()
-
-	ch := make(chan result, 1)
-	go func() {
-		html, err := markdownToHTML(source, baseDir)
-		select {
-		case ch <- result{html, err}:
-		case <-ctx.Done():
-		}
-	}()
-
-	select {
-	case r := <-ch:
-		return r.html, r.err
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	}
-}
-
 // stampLineNumbers sets data-source-line on block nodes that are
-// NOT handled by LineNumberRenderer at render time.
+// NOT handled by lineNumberRenderer at render time.
 func stampLineNumbers(doc ast.Node, source []byte) {
 	ast.Walk(doc, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
 		if !entering {
@@ -143,7 +137,7 @@ func stampLineNumbers(doc ast.Node, source []byte) {
 			return ast.WalkContinue, nil
 		}
 
-		// Skip nodes that LineNumberRenderer handles (they get it at render time)
+		// Skip nodes that lineNumberRenderer handles (they get it at render time)
 		switch n.Kind() {
 		case ast.KindParagraph, ast.KindHeading, ast.KindBlockquote,
 			ast.KindListItem, ast.KindThematicBreak:
@@ -158,18 +152,17 @@ func stampLineNumbers(doc ast.Node, source []byte) {
 	})
 }
 
-func getMarkdown(baseDir string) goldmark.Markdown {
-	if baseDir == "" {
-		return baseMd()
-	}
-
-	if cached, ok := mdCache.Load(baseDir); ok {
+// markdown returns a cached goldmark instance for baseDir, building one on
+// first use. The cache is unbounded; one entry per distinct directory is
+// acceptable for a local editor tool.
+func (r *Renderer) markdown(baseDir string) goldmark.Markdown {
+	if cached, ok := r.cache.Load(baseDir); ok {
 		return cached.(goldmark.Markdown)
 	}
 
 	md := newGoldmark(baseDir)
-	mdCache.Store(baseDir, md)
-	return md
+	actual, _ := r.cache.LoadOrStore(baseDir, md)
+	return actual.(goldmark.Markdown)
 }
 
 func (noPreWrapper) Start(code bool, styleAttr string) string {

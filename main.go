@@ -2,10 +2,8 @@ package main
 
 import (
 	"context"
-	"embed"
 	"flag"
 	"fmt"
-	"io/fs"
 	"log"
 	"net"
 	"net/http"
@@ -13,10 +11,11 @@ import (
 	"os/signal"
 	"syscall"
 	"time"
-)
 
-//go:embed static/*
-var staticFiles embed.FS
+	"mdview.nvim/broker"
+	"mdview.nvim/render"
+	"mdview.nvim/web"
+)
 
 var version = "dev"
 
@@ -54,26 +53,13 @@ func main() {
 	url := fmt.Sprintf("http://%s:%d", *host, *port)
 	openBrowser(url, *browser)
 
-	// Create mux + broker
-	// and setup routes
-	mux := http.NewServeMux()
-	broker := NewBroker()
-	setupRoutes(mux, broker, *maxBodySize, *renderTimeout)
+	hub := broker.New()
+	renderer := render.New()
 
-	// Route for /ping
-	// and / (static)
-	mux.HandleFunc("GET /ping", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprintf(w, `{"status":"ok"}`)
-	})
-
-	subDir, err := fs.Sub(staticFiles, "static")
-	if err != nil {
-		log.Fatalf("cannot find static folder: %v", err)
-	}
-	mux.Handle("GET /", http.FileServer(http.FS(subDir)))
-
-	srv := &http.Server{Handler: mux}
+	srv := &http.Server{Handler: web.New(hub, renderer, web.Config{
+		MaxBodyMB:     *maxBodySize,
+		RenderTimeout: time.Duration(*renderTimeout) * time.Second,
+	})}
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, syscall.SIGTERM, syscall.SIGINT)
 
