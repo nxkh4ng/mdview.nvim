@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"mdview.nvim/render"
 )
 
 type ContentRequest struct {
@@ -44,7 +46,7 @@ func handleContent(broker *Broker, maxBodySize, renderTimeout int) http.HandlerF
 			return
 		}
 
-		htmlData, err := markdownToHTMLWithTimeout([]byte(req.Content), req.BaseDir, time.Duration(renderTimeout)*time.Second)
+		htmlData, err := render.RenderWithTimeout([]byte(req.Content), req.BaseDir, time.Duration(renderTimeout)*time.Second)
 		if err != nil {
 			http.Error(w, "cannot render markdown", http.StatusInternalServerError)
 			return

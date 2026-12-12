@@ -1,4 +1,4 @@
-package main
+package render
 
 import (
 	"bytes"
@@ -83,7 +83,7 @@ func newGoldmark(baseDir string) goldmark.Markdown {
 	)
 }
 
-func markdownToHTML(source []byte, baseDir string) ([]byte, error) {
+func Render(source []byte, baseDir string) ([]byte, error) {
 	var buf bytes.Buffer
 
 	md := getMarkdown(baseDir)
@@ -100,7 +100,7 @@ func markdownToHTML(source []byte, baseDir string) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-func markdownToHTMLWithTimeout(source []byte, baseDir string, timeout time.Duration) ([]byte, error) {
+func RenderWithTimeout(source []byte, baseDir string, timeout time.Duration) ([]byte, error) {
 	renderMu.Lock()
 	if renderCancel != nil {
 		renderCancel()
@@ -112,7 +112,7 @@ func markdownToHTMLWithTimeout(source []byte, baseDir string, timeout time.Durat
 
 	ch := make(chan result, 1)
 	go func() {
-		html, err := markdownToHTML(source, baseDir)
+		html, err := Render(source, baseDir)
 		select {
 		case ch <- result{html, err}:
 		case <-ctx.Done():
