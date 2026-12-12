@@ -1,4 +1,4 @@
-package main
+package web
 
 import (
 	"context"
@@ -23,7 +23,7 @@ type ScrollRequest struct {
 	CursorLine int `json:"cursor_line"`
 }
 
-func handleContent(renderer *render.Renderer, hub *broker.Broker, maxBodySize, renderTimeout int) http.HandlerFunc {
+func handleContent(renderer *render.Renderer, hub *broker.Broker, maxBodySize int, renderTimeout time.Duration) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		// Read all body from request
 		r.Body = http.MaxBytesReader(w, r.Body, int64(maxBodySize)*1024*1024)
@@ -40,7 +40,7 @@ func handleContent(renderer *render.Renderer, hub *broker.Broker, maxBodySize, r
 			return
 		}
 
-		ctx, cancel := context.WithTimeout(r.Context(), time.Duration(renderTimeout)*time.Second)
+		ctx, cancel := context.WithTimeout(r.Context(), renderTimeout)
 		defer cancel()
 
 		htmlData, err := renderer.Render(ctx, []byte(req.Content), req.BaseDir)

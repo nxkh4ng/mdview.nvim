@@ -1,4 +1,4 @@
-package main
+package web
 
 import (
 	"context"
@@ -83,7 +83,7 @@ func TestHandleLocalFiles_NonExistentFile(t *testing.T) {
 
 func TestHandleContent_ValidContent(t *testing.T) {
 	hub := broker.New()
-	handler := handleContent(render.New(), hub, 10, 10)
+	handler := handleContent(render.New(), hub, 10, 10*time.Second)
 
 	body := `{"content":"# hello","base_dir":""}`
 	req := httptest.NewRequest(http.MethodPost, "/content", strings.NewReader(body))
@@ -98,7 +98,7 @@ func TestHandleContent_ValidContent(t *testing.T) {
 
 func TestHandleContent_InvalidJSON(t *testing.T) {
 	hub := broker.New()
-	handler := handleContent(render.New(), hub, 10, 10)
+	handler := handleContent(render.New(), hub, 10, 10*time.Second)
 
 	req := httptest.NewRequest(http.MethodPost, "/content", strings.NewReader(`not json`))
 	req.Header.Set("Content-Type", "application/json")
@@ -112,7 +112,7 @@ func TestHandleContent_InvalidJSON(t *testing.T) {
 
 func TestHandleContent_OversizedBody(t *testing.T) {
 	hub := broker.New()
-	handler := handleContent(render.New(), hub, 1, 10) // 1MB limit
+	handler := handleContent(render.New(), hub, 1, 10*time.Second) // 1MB limit
 
 	// Send > 1MB
 	req := httptest.NewRequest(http.MethodPost, "/content", strings.NewReader(strings.Repeat("a", 2*1024*1024)))
@@ -127,7 +127,7 @@ func TestHandleContent_OversizedBody(t *testing.T) {
 
 func TestHandleContent_WithBaseDir(t *testing.T) {
 	hub := broker.New()
-	handler := handleContent(render.New(), hub, 10, 10)
+	handler := handleContent(render.New(), hub, 10, 10*time.Second)
 
 	body := `{"content":"![](image.png)","base_dir":"/home/user/docs"}`
 	req := httptest.NewRequest(http.MethodPost, "/content", strings.NewReader(body))
@@ -142,7 +142,7 @@ func TestHandleContent_WithBaseDir(t *testing.T) {
 
 func TestHandleContent_BroadcastsEvent(t *testing.T) {
 	hub := broker.New()
-	handler := handleContent(render.New(), hub, 10, 10)
+	handler := handleContent(render.New(), hub, 10, 10*time.Second)
 
 	// Register an SSE client to verify broadcast
 	client, unsub := hub.Subscribe()
