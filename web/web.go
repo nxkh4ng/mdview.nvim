@@ -25,12 +25,14 @@ type Config struct {
 
 // New returns the full HTTP handler: API routes, /ping and static files.
 func New(hub *broker.Broker, renderer *render.Renderer, cfg Config) http.Handler {
+	token := newToken()
+
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /events", handleSSE(hub))
 	mux.HandleFunc("POST /content", handleContent(renderer, hub, cfg.MaxBodyMB, cfg.RenderTimeout))
 	mux.HandleFunc("POST /scroll", handleScroll(hub, cfg.MaxBodyMB))
 	mux.HandleFunc("GET /chroma.css", handleChromaCSS())
-	mux.HandleFunc("GET /local/", handleLocalFiles())
+	mux.Handle("GET /local/", requireLocalOnly(handleLocalFiles(), token))
 	mux.HandleFunc("GET /ping", handlePing)
 
 	subDir, err := fs.Sub(staticFiles, "static")
@@ -40,10 +42,10 @@ func New(hub *broker.Broker, renderer *render.Renderer, cfg Config) http.Handler
 	}
 	mux.Handle("GET /", http.FileServer(http.FS(subDir)))
 
-	return mux
+	return withSessionCookie(mux, token)
 }
 
 func handlePing(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
-	fmt.Fprintf(w, `{"status":"ok"}`)
+	_, _ = fmt.Fprintf(w, `{"status":"ok"}`)
 }
